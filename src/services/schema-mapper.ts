@@ -12,6 +12,59 @@ export function slugify(text: string): string {
     .replace(/[^a-z0-9_]/g, "");
 }
 
+/** Returns true if a valid schema for this iblockId is already in RAM cache. */
+export function isSchemaInCache(iblockId: string): boolean {
+  const cached = schemaCache.get(iblockId);
+  return !!cached && Date.now() - cached.fetchedAt < RAM_TTL_MS;
+}
+
+/** Builds toBitrix/toClean maps from raw Bitrix field definitions. Throws on collision. */
+function buildSchemaMaps(
+  fields: Record<string, { NAME: string; CODE?: string }>
+): { toBitrix: Record<string, string>; toClean: Record<string, string> } {
+  const toBitrix: Record<string, string> = {};
+  const toClean: Record<string, string> = {};
+
+  for (const [propertyKey, fieldDef] of Object.entries(fields)) {
+    const cleanKey = fieldDef.CODE
+      ? fieldDef.CODE.toLowerCase()
+      : slugify(fieldDef.NAME);
+
+    if (toBitrix[cleanKey]) {
+      throw new BitrixApiError(
+        "schema_collision",
+        `Schema collision: clean key "${cleanKey}" maps to both ${toBitrix[cleanKey]} and ${propertyKey}`
+      );
+    }
+
+    toBitrix[cleanKey] = propertyKey;
+    toClean[propertyKey] = cleanKey;
+  }
+
+  return { toBitrix, toClean };
+}
+
+/**
+ * Builds and caches a schema from pre-fetched Bitrix field definitions.
+ * Used by the batch path in paginate() to avoid a separate schema round-trip.
+ */
+export async function buildSchemaFromFields(
+  env: Env,
+  iblockId: string,
+  fields: Record<string, { NAME: string; CODE?: string }>
+): Promise<BitrixSchema> {
+  const { toBitrix, toClean } = buildSchemaMaps(fields);
+  const schema: BitrixSchema = { iblockId, toBitrix, toClean, fetchedAt: Date.now() };
+
+  if (env.SCHEMA_KV) {
+    await env.SCHEMA_KV.put(`schema:${iblockId}`, JSON.stringify(schema), {
+      expirationTtl: 86400,
+    });
+  }
+  schemaCache.set(iblockId, schema);
+  return schema;
+}
+
 export async function buildListSchema(
   env: Env,
   iblockId: string
@@ -39,41 +92,7 @@ export async function buildListSchema(
     { IBLOCK_TYPE_ID: "lists", IBLOCK_ID: iblockId }
   );
 
-  const toBitrix: Record<string, string> = {};
-  const toClean: Record<string, string> = {};
-
-  for (const [propertyKey, fieldDef] of Object.entries(fields)) {
-    const cleanKey = fieldDef.CODE
-      ? fieldDef.CODE.toLowerCase()
-      : slugify(fieldDef.NAME);
-
-    // Detect collisions — throw rather than silently overwrite
-    if (toBitrix[cleanKey]) {
-      throw new BitrixApiError(
-        "schema_collision",
-        `Schema collision: clean key "${cleanKey}" maps to both ${toBitrix[cleanKey]} and ${propertyKey}`
-      );
-    }
-
-    toBitrix[cleanKey] = propertyKey;
-    toClean[propertyKey] = cleanKey;
-  }
-
-  const schema: BitrixSchema = {
-    iblockId,
-    toBitrix,
-    toClean,
-    fetchedAt: Date.now(),
-  };
-
-  if (env.SCHEMA_KV) {
-    await env.SCHEMA_KV.put(`schema:${iblockId}`, JSON.stringify(schema), {
-      expirationTtl: 86400,
-    });
-  }
-  schemaCache.set(iblockId, schema);
-
-  return schema;
+  return buildSchemaFromFields(env, iblockId, fields);
 }
 
 /** Maps a clean payload to Bitrix PROPERTY_VALUES write shape. */
@@ -89,7 +108,8 @@ export function transformToBitrix(
   return { PROPERTY_VALUES };
 }
 
-/** Unwraps a Bitrix element into a flat clean object.
+/**
+ * Unwraps a Bitrix element into a flat clean object.
  *
  * lists.element.get returns properties as top-level keys (PROPERTY_123, PROPERTY_456)
  * directly on the element — NOT nested inside PROPERTY_VALUES. We iterate over all

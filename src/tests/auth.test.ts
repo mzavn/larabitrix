@@ -5,6 +5,7 @@ import { makeTestEnv } from "./_helpers";
 vi.mock("../middleware/rate-limiter", () => ({
   sleep: () => Promise.resolve(),
   RATE_LIMIT_DELAY_MS: 0,
+  throttle: () => Promise.resolve(),
 }));
 
 describe("GET /health (public)", () => {

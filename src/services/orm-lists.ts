@@ -1,13 +1,21 @@
 import type { Env, BitrixElement } from "../types";
-import { callApi, callApiPaged, BitrixApiError } from "./bitrix24-client";
+import { callApi, callApiPaged, callApiBatch, BitrixApiError } from "./bitrix24-client";
 import {
   buildListSchema,
+  buildSchemaFromFields,
+  isSchemaInCache,
   transformToBitrix,
   transformToClean,
 } from "./schema-mapper";
 
 const IBLOCK_TYPE = "lists";
 const PAGE_SIZE = 50;
+
+// Bitrix system fields allowed in filter (whitelist — prevents raw field injection)
+const SYSTEM_FILTER_MAP: Record<string, string> = {
+  id: "ID",
+  name: "NAME",
+};
 
 export interface PaginateResult {
   items: Record<string, unknown>[];
@@ -40,13 +48,40 @@ export async function paginate(
   filter: Record<string, unknown>,
   page = 1
 ): Promise<PaginateResult> {
-  const schema = await buildListSchema(env, iblockId);
+  const hasFilter = Object.keys(filter).length > 0;
+  const start = (page - 1) * PAGE_SIZE;
 
-  // Bitrix system fields allowed in filter (whitelist — prevents raw field injection)
-  const SYSTEM_FILTER_MAP: Record<string, string> = {
-    id: "ID",
-    name: "NAME",
-  };
+  // Batch path: schema cold + no KV + no filter → fetch schema and elements in 1 HTTP request.
+  // With KV the schema miss costs only a fast KV read, so batching adds no benefit there.
+  if (!isSchemaInCache(iblockId) && !env.SCHEMA_KV && !hasFilter) {
+    const batch = await callApiBatch(env, {
+      schema: {
+        method: "lists.field.get",
+        params: { IBLOCK_TYPE_ID: IBLOCK_TYPE, IBLOCK_ID: iblockId },
+      },
+      items: {
+        method: "lists.element.get",
+        params: { IBLOCK_TYPE_ID: IBLOCK_TYPE, IBLOCK_ID: iblockId, start },
+      },
+    });
+
+    const rawFields = batch.results["schema"] as Record<string, { NAME: string; CODE?: string }>;
+    const schema = await buildSchemaFromFields(env, iblockId, rawFields ?? {});
+
+    const rawItems = batch.results["items"];
+    const elements = (Array.isArray(rawItems) ? rawItems : Object.values(rawItems ?? {})) as BitrixElement[];
+    const total = batch.totals["items"] ?? 0;
+
+    return {
+      items: elements.map((el) => transformToClean(el, schema)),
+      page,
+      total,
+      totalPages: Math.ceil(total / PAGE_SIZE),
+    };
+  }
+
+  // Normal path: schema from RAM/KV cache, then filtered elements call
+  const schema = await buildListSchema(env, iblockId);
 
   const bitrixFilter: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(filter)) {
@@ -61,7 +96,7 @@ export async function paginate(
       IBLOCK_TYPE_ID: IBLOCK_TYPE,
       IBLOCK_ID: iblockId,
       FILTER: bitrixFilter,
-      start: (page - 1) * PAGE_SIZE,
+      start,
     }
   );
 

@@ -2,7 +2,11 @@
   "name": "larabitrix",
   "main": "src/index.ts",
   "compatibility_date": "2026-05-01",
-  "compatibility_flags": ["nodejs_compat"]
+  "compatibility_flags": ["nodejs_compat"],
+
+  // Routes Worker execution to the datacenter closest to Bitrix24's servers (EU).
+  // Without this, Worker runs near the client (VN) and each Bitrix call incurs a VN→EU round trip.
+  "placement": { "mode": "smart" }
 
   // SCHEMA_KV là tuỳ chọn — không cần thiết để chạy.
   // Nếu muốn cache schema lâu dài (giảm Bitrix API calls khi Worker restart):

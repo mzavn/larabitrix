@@ -15,6 +15,7 @@ import type { Env } from "../types";
 vi.mock("../middleware/rate-limiter", () => ({
   sleep: () => Promise.resolve(),
   RATE_LIMIT_DELAY_MS: 0,
+  throttle: () => Promise.resolve(),
 }));
 
 let e: Env;

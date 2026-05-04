@@ -14,6 +14,7 @@ import {
 vi.mock("../middleware/rate-limiter", () => ({
   sleep: () => Promise.resolve(),
   RATE_LIMIT_DELAY_MS: 0,
+  throttle: () => Promise.resolve(),
 }));
 
 const IBLOCK = "42";
