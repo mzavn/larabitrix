@@ -77,6 +77,22 @@
           }
         },
         {
+          "name": "Lấy một item theo ID",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{webhook_url}}/api/lists/:listId/:itemId",
+              "host": ["{{webhook_url}}"],
+              "path": ["api", "lists", ":listId", ":itemId"],
+              "variable": [
+                { "key": "listId", "value": "42", "description": "ID của List trong Bitrix24" },
+                { "key": "itemId", "value": "123", "description": "ID của item cần lấy" }
+              ]
+            },
+            "description": "Lấy chi tiết một item theo ID. Trả về toàn bộ trường custom với tên slug."
+          }
+        },
+        {
           "name": "Tạo item mới",
           "request": {
             "method": "POST",
